@@ -1,0 +1,36 @@
+# dependencies
+node_modules/
+
+# builds
+dist/
+.next/
+out/
+build/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# env files — secrets never go in the repo (.env.example is the exception)
+.env
+.env.*
+!.env.example
+
+# logs
+npm-debug.log*
+*.log
+
+# os / editor
+.DS_Store
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+
+# deploy tooling
+.vercel
+.railway
+
+# local notes, not part of the product (the brief belongs to the company)
+/ViralLens_Take-Home__Chat_With_Your_Documents.txt
+/claude
+/codex
