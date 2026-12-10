@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { siteConfig } from "@/config/site";
 
 import { Logo } from "./logo";
@@ -19,7 +21,7 @@ export function Header() {
         <nav aria-label="Main">
           <ul className="flex items-center gap-1 text-sm text-slate-600 sm:gap-2">
             {navLinks.map((link) => (
-              <li key={link.href} className={link.href === "#contact" ? "" : "hidden sm:block"}>
+              <li key={link.href} className="hidden md:block">
                 <a
                   href={link.href}
                   className="rounded-md px-3 py-2 transition-colors hover:bg-slate-100 hover:text-slate-900"
@@ -28,6 +30,22 @@ export function Header() {
                 </a>
               </li>
             ))}
+            <li>
+              <Link
+                href="/login"
+                className="rounded-md px-3 py-2 font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
+              >
+                Log in
+              </Link>
+            </li>
+            <li>
+              <Link
+                href="/signup"
+                className="ml-1 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white shadow-sm transition-colors hover:bg-indigo-500"
+              >
+                Sign up
+              </Link>
+            </li>
           </ul>
         </nav>
       </div>

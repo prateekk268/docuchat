@@ -5,6 +5,8 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   // Origin of the Next.js app, allowed by CORS.
   WEB_ORIGIN: z.url().default("http://localhost:3000"),
+  // Supabase project URL, e.g. https://<ref>.supabase.co. Used to verify login tokens.
+  SUPABASE_URL: z.url(),
 });
 
 export type Env = z.infer<typeof envSchema>;

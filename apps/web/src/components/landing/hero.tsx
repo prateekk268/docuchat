@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { siteConfig } from "@/config/site";
 
 export function Hero() {
@@ -24,17 +26,17 @@ export function Hero() {
             tells you instead of guessing.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <a
-              href="#how-it-works"
+            <Link
+              href="/signup"
               className="rounded-lg bg-indigo-600 px-5 py-3 text-sm font-medium text-white shadow-sm transition-colors hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
             >
-              See how it works
-            </a>
+              Get started
+            </Link>
             <a
-              href="#contact"
+              href="#how-it-works"
               className="rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
             >
-              Get in touch
+              See how it works
             </a>
           </div>
         </div>

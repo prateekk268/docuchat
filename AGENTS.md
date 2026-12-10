@@ -31,7 +31,8 @@ What users told us, and therefore the rules every feature must respect:
 | Language | TypeScript everywhere, `strict` on. No `.js` source files. |
 | Frontend | `apps/web` — Next.js 16 (App Router, `src/`), Tailwind CSS 4 |
 | Backend | `apps/api` — Express 5, ESM, zod for validation |
-| Data, auth, files | Supabase (Postgres + pgvector, Auth, private Storage) — not added yet |
+| Auth | Supabase Auth, email + password only (see "Auth" below) |
+| Data, files | Supabase (Postgres + pgvector, private Storage) — not added yet. Data API is off; the API connects to Postgres directly |
 | Jobs | pg-boss (Postgres-backed queue), separate `worker.ts` entry — not added yet |
 | AI | Claude for answers (with citations), Voyage AI embeddings — not added yet |
 | Hosting | Vercel (web), Railway (api + worker), Supabase |
@@ -41,8 +42,12 @@ What users told us, and therefore the rules every feature must respect:
 ```
 apps/web/        Next.js app. Landing page lives in src/components/landing/
   src/config/site.ts   Site-wide content (name, contact email, LinkedIn)
+  src/app/(auth)/      /login and /signup pages (shared AuthForm component)
+  src/app/dashboard/   Signed-in home
+  src/lib/             env, Supabase clients, auth validation + error messages
+  src/proxy.ts         Session refresh + sign-in redirects (Next 16 "proxy" = old middleware)
 apps/api/        Express API
-  src/app.ts           createApp() — middleware + routes (no listen; testable)
+  src/app.ts           createApp({ env, verifyToken }) — dependencies injected for tests
   src/server.ts        HTTP entry point
   src/config/env.ts    zod-validated env, fails fast
   src/modules/<feature>/   routes, validation, service, queries kept together
@@ -52,6 +57,24 @@ docs/            Architecture notes and AI-usage log (a submission deliverable)
 
 Planned, add when first needed: `packages/shared` (zod schemas shared by web + api),
 `supabase/migrations/`, `apps/api/src/rag/`, `apps/api/src/worker.ts`, `tests/fixtures/`.
+
+## Auth
+
+- Sign-up and log-in take **email + password only**. No names, social login or
+  magic links unless the user asks.
+- The browser talks to Supabase Auth with the **publishable** key
+  (`apps/web/src/lib/supabase/client.ts`). The session is stored in cookies.
+- `apps/web/src/proxy.ts` refreshes the session and redirects: signed-out users
+  away from `/dashboard`, signed-in users away from `/login` and `/signup`. This is
+  for navigation only. It is not the security boundary.
+- **The security boundary is the Express API.** The web app sends
+  `Authorization: Bearer <access token>`. `requireAuth` verifies the token with
+  Supabase's public keys (ES256, JWKS) and checks issuer and audience. Handlers get
+  the user from `currentUser(req)`. Never take a user id from the body or query.
+- Every new API route that touches user data goes behind `requireAuth`, with a test
+  that it returns 401 without a token.
+- The Supabase secret key is never needed by the web app and must never be exposed
+  through a `NEXT_PUBLIC_` variable.
 
 ## Commands (run from the repo root)
 
