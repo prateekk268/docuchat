@@ -1,12 +1,16 @@
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
-import { createApp } from "../src/app.js";
+import { createTestAuth } from "./helpers/auth.js";
 
-const app = createApp({ WEB_ORIGIN: "http://localhost:3000" });
+let app: Awaited<ReturnType<typeof createTestAuth>>["app"];
+
+beforeAll(async () => {
+  ({ app } = await createTestAuth());
+});
 
 describe("GET /health", () => {
-  it("returns ok", async () => {
+  it("returns ok without signing in", async () => {
     const res = await request(app).get("/health");
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ status: "ok" });
