@@ -43,7 +43,12 @@ What users told us, and therefore the rules every feature must respect:
 apps/web/        Next.js app. Landing page lives in src/components/landing/
   src/config/site.ts   Site-wide content (name, contact email, LinkedIn)
   src/app/(auth)/      /login and /signup pages (shared AuthForm component)
-  src/app/dashboard/   Signed-in home
+  src/app/dashboard/   Signed-in workspace: layout.tsx (shared state + chats sidebar),
+                       page.tsx (chat), documents/page.tsx (documents table)
+  src/components/workspace/  WorkspaceProvider (state, dialogs), WorkspaceShell, Sidebar (chats only),
+                       ChatPanel, SourcePanel, DocumentsPanel, Message, dialogs
+  src/lib/workspace/   types.ts (UI data shapes), reducer.ts (all workspace state rules, tested),
+                       demo-data.ts (DEMO ONLY — delete once the API serves real data)
   src/lib/             env, Supabase clients, auth validation + error messages
   src/proxy.ts         Session refresh + sign-in redirects (Next 16 "proxy" = old middleware)
 apps/api/        Express API
@@ -75,6 +80,25 @@ Planned, add when first needed: `packages/shared` (zod schemas shared by web + a
   that it returns 401 without a token.
 - The Supabase secret key is never needed by the web app and must never be exposed
   through a `NEXT_PUBLIC_` variable.
+
+## Dashboard rules
+
+- Answers come from **every ready document**, at its **current version**, unless the
+  chat is limited to one document. There are no per-document checkboxes (users found
+  them confusing). `searchableDocuments()` in the reducer is the single definition.
+- A chat's scope (all documents, or one) is chosen when it starts ("Ask" on the Documents
+  page, or the "Search" picker on an empty chat) and is fixed after the first question.
+  A one-document chat follows that document's current version, waits while it
+  processes, and stops when it's deleted. When the API exists, it must enforce the
+  scope server-side too; never trust the browser to filter.
+- Keep it simple: the sidebar holds chats only and clearly marks the open one; documents
+  are managed on their own page; the source panel opens only when a citation is clicked.
+- Deleting a document also removes past answers that cited it (shown as "removed").
+- Uploading a new version takes the old version out of search immediately.
+- Never show similarity scores or "% match" to users. Show document, version, page and
+  the exact passage instead.
+- The workspace is kept alive by Next.js when hidden (see Conventions): reset transient
+  UI (dialogs, drawers, drafts) in a `useLayoutEffect` cleanup, keep the chat state.
 
 ## Commands (run from the repo root)
 

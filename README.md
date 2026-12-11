@@ -3,7 +3,9 @@
 Sign up, upload your own documents (PDF, DOCX, TXT) and ask questions in plain language.
 Every answer cites the document and page it came from.
 
-> Work in progress. Done so far: monorepo setup, landing page, sign-up and log-in.
+> Work in progress. Done so far: monorepo setup, landing page, sign-up and log-in, and the
+> dashboard UI running on demo data (chats with citations and a source panel, plus a
+> documents page with upload, new-version and delete flows). Upload, retrieval and answers are not connected yet.
 
 ## Run locally
 
