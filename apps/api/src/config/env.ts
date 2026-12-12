@@ -7,6 +7,20 @@ const envSchema = z.object({
   WEB_ORIGIN: z.url().default("http://localhost:3000"),
   // Supabase project URL, e.g. https://<ref>.supabase.co. Used to verify login tokens.
   SUPABASE_URL: z.url(),
+  // Server-only Supabase key (sb_secret_…) for private Storage. Never sent to the browser.
+  SUPABASE_SECRET_KEY: z.string().min(1),
+  // Postgres connection string. Locally the direct connection; on Railway the session pooler.
+  DB_URL: z.string().regex(/^postgres(ql)?:\/\//, "Must be a postgres:// connection string"),
+  // Optional PEM of the Supabase CA, to verify the database's TLS certificate.
+  DB_CA_CERT: z.string().optional(),
+  OPENAI_API_KEY: z.string().min(1),
+  OPENAI_EMBEDDING_MODEL: z.string().default("text-embedding-3-small"),
+  // OpenAI key for the question-answering steps (routing, grading, answers).
+  AGENT_API_KEY: z.string().min(1),
+  // Routes each message (and rewrites follow-ups) and grades passages; must be fast.
+  AGENT_FAST_MODEL: z.string().default("gpt-5.4-mini"),
+  // Writes the cited answer.
+  AGENT_ANSWER_MODEL: z.string().default("gpt-5.4-mini"),
 });
 
 export type Env = z.infer<typeof envSchema>;

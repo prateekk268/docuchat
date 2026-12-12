@@ -10,9 +10,11 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "concurrently -n web,api -c cyan,magenta \"npm run dev -w @docuchat/web\" \"npm run dev -w @docuchat/api\"",
+    "dev": "concurrently -n web,api,worker -c cyan,magenta,yellow \"npm run dev -w @docuchat/web\" \"npm run dev -w @docuchat/api\" \"npm run dev:worker -w @docuchat/api\"",
     "dev:web": "npm run dev -w @docuchat/web",
     "dev:api": "npm run dev -w @docuchat/api",
+    "dev:worker": "npm run dev:worker -w @docuchat/api",
+    "db:migrate": "npm run db:migrate -w @docuchat/api",
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",

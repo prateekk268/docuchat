@@ -2,6 +2,9 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type CryptoKey 
 
 import { createApp } from "../../src/app.js";
 import { createSupabaseTokenVerifier } from "../../src/modules/auth/token-verifier.js";
+import { EventHub } from "../../src/modules/events/event-hub.js";
+
+import { FakeAsker, MemoryChats, MemoryDocuments, MemoryStorage } from "./fakes.js";
 
 export const TEST_SUPABASE_URL = "https://test-project.supabase.co";
 const ISSUER = `${TEST_SUPABASE_URL}/auth/v1`;
@@ -27,7 +30,20 @@ export async function createTestAuth() {
     createLocalJWKSet({ keys: [jwk] }),
   );
 
-  const app = createApp({ env: { WEB_ORIGIN: "http://localhost:3000" }, verifyToken });
+  const documents = new MemoryDocuments();
+  const storage = new MemoryStorage();
+  const events = new EventHub();
+  const chats = new MemoryChats(documents);
+  const asker = new FakeAsker();
+  const app = createApp({
+    env: { WEB_ORIGIN: "http://localhost:3000" },
+    verifyToken,
+    documents,
+    storage,
+    events,
+    chats,
+    ask: asker.ask,
+  });
 
   async function signToken(options: TokenOptions = {}): Promise<string> {
     const jwt = new SignJWT({ email: options.email ?? "user@example.com", role: "authenticated" })
@@ -42,5 +58,5 @@ export async function createTestAuth() {
     return jwt.sign(options.key ?? privateKey);
   }
 
-  return { app, signToken };
+  return { app, signToken, documents, storage, events, chats, asker };
 }

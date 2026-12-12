@@ -7,14 +7,27 @@ import { errorHandler, notFound } from "./middleware/errors.js";
 import { createRequireAuth } from "./middleware/require-auth.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import type { TokenVerifier } from "./modules/auth/token-verifier.js";
+import type { ChatsRepository } from "./modules/chats/chats.repository.js";
+import { createChatsRouter } from "./modules/chats/chats.routes.js";
+import type { DocumentsRepository } from "./modules/documents/documents.repository.js";
+import { createDocumentsRouter } from "./modules/documents/documents.routes.js";
+import type { EventHub } from "./modules/events/event-hub.js";
+import { createEventsRouter } from "./modules/events/events.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
+import type { Asker } from "./rag/ask/answer.js";
+import type { DocumentStorage } from "./storage/document-storage.js";
 
 export type AppDeps = {
   env: Pick<Env, "WEB_ORIGIN">;
   verifyToken: TokenVerifier;
+  documents: DocumentsRepository;
+  storage: DocumentStorage;
+  events: EventHub;
+  chats: ChatsRepository;
+  ask: Asker;
 };
 
-export function createApp({ env, verifyToken }: AppDeps): Express {
+export function createApp({ env, verifyToken, documents, storage, events, chats, ask }: AppDeps): Express {
   const app = express();
   const requireAuth = createRequireAuth(verifyToken);
 
@@ -25,6 +38,9 @@ export function createApp({ env, verifyToken }: AppDeps): Express {
 
   app.use("/health", healthRouter);
   app.use(createAuthRouter(requireAuth));
+  app.use(createDocumentsRouter({ requireAuth, repository: documents, storage }));
+  app.use(createEventsRouter(requireAuth, events));
+  app.use(createChatsRouter({ requireAuth, repository: chats, ask }));
 
   app.use(notFound);
   app.use(errorHandler);
