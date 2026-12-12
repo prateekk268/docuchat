@@ -1,7 +1,7 @@
 import { PgBoss } from "pg-boss";
 import { z } from "zod";
 
-import { connectionOptions, type Db } from "../db/pool.js";
+import { connectionOptions, POOL_SIZES, type Db } from "../db/pool.js";
 import { retryUntilConnected } from "../db/retry.js";
 
 export const QUEUES = {
@@ -39,7 +39,7 @@ export async function startBoss(
   const options = {
     connectionString,
     ...connectionOptions(caCert),
-    max: 3,
+    max: POOL_SIZES.jobs,
     // Only the worker runs maintenance; the API just queues jobs.
     supervise: role === "worker",
     schedule: false,

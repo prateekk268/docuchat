@@ -31,6 +31,16 @@ export function connectionOptions(caCert: string | undefined) {
 }
 
 /**
+ * Connection budget. Supabase's Session pooler allows 15 clients per project (more on
+ * bigger plans); past that, connects fail with EMAXCONNSESSION. So every process keeps
+ * a fixed share, and a busy pool makes queries wait for a free connection instead:
+ *   API     POOL_SIZES.api (5) + pg-boss (2) + LISTEN (1) = 8
+ *   worker  POOL_SIZES.worker (3) + pg-boss (2)          = 5
+ * That leaves 2 for `npm run db:migrate` and one-off scripts.
+ */
+export const POOL_SIZES = { api: 5, worker: 3, jobs: 2, migrate: 1 } as const;
+
+/**
  * `sessionSettings` run once on each new connection (e.g. search settings), so
  * queries don't need a transaction and extra round trips to set them.
  */

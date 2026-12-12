@@ -4,7 +4,7 @@
  * embedding never hold up the API.
  */
 import { loadEnv } from "./config/env.js";
-import { createPool } from "./db/pool.js";
+import { createPool, POOL_SIZES } from "./db/pool.js";
 import { reconcileFailedVersions } from "./jobs/reconcile.js";
 import {
   createJobQueue,
@@ -20,7 +20,7 @@ import { GENERIC_FAILURE, markFailed, processVersion } from "./rag/process-versi
 import { createSupabaseStorage } from "./storage/document-storage.js";
 
 const env = loadEnv();
-const pool = createPool(env.DB_URL, env.DB_CA_CERT, 5);
+const pool = createPool(env.DB_URL, env.DB_CA_CERT, POOL_SIZES.worker);
 const boss = await startBoss(env.DB_URL, env.DB_CA_CERT, "worker");
 const storage = createSupabaseStorage(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY);
 const deps = {

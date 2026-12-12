@@ -1,6 +1,6 @@
 import { createApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
-import { createPool } from "./db/pool.js";
+import { createPool, POOL_SIZES } from "./db/pool.js";
 import { createJobQueue, startBoss } from "./jobs/queue.js";
 import { createSupabaseTokenVerifier } from "./modules/auth/token-verifier.js";
 import { createPgChatsRepository } from "./modules/chats/chats.repository.js";
@@ -14,8 +14,8 @@ import { createOpenAIEmbedder } from "./rag/embed.js";
 import { createSupabaseStorage } from "./storage/document-storage.js";
 
 const env = loadEnv();
-// Questions use a few connections each (chat rows, search), on top of uploads.
-const pool = createPool(env.DB_URL, env.DB_CA_CERT, 10, SEARCH_SESSION_SETTINGS);
+// Busy moments queue for a connection: the Session pooler caps clients (see POOL_SIZES).
+const pool = createPool(env.DB_URL, env.DB_CA_CERT, POOL_SIZES.api, SEARCH_SESSION_SETTINGS);
 const boss = await startBoss(env.DB_URL, env.DB_CA_CERT, "api");
 const events = new EventHub();
 const listener = listenForDocumentEvents(env.DB_URL, env.DB_CA_CERT, events);

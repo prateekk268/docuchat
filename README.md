@@ -28,7 +28,9 @@ npm run dev                                     # web, api and worker
 Use Supabase's **Session pooler** connection string for `DB_URL` (see
 `apps/api/.env.example`): the direct `db.<ref>.supabase.co` host is IPv6-only. If the
 database can't be reached at startup, the API and worker keep retrying (backing off to
-30 s) instead of exiting, and say so in the log.
+30 s) instead of exiting, and say so in the log. The pooler allows 15 connections per
+project on the smaller plans, so the API (8) and worker (5) keep fixed pool sizes
+(`POOL_SIZES` in `apps/api/src/db/pool.ts`); when busy, queries wait for a connection.
 
 The worker checks terminal processing jobs at startup and every minute, so a
 failure to save an error during an outage cannot leave an upload queued forever.

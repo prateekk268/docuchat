@@ -73,3 +73,14 @@ Tools used: Claude Code and Codex. Shared instructions live in [`AGENTS.md`](../
 - **Fix:** The grader gets the whole passage. Chunks are also smaller (~300 tokens) and
   end at page breaks, so citations name one page (they were 3-page ranges like
   "pp. 18–21"). Re-run: both facts graded 3 and cited as p.21 and p.36.
+
+### Switching to the Session pooler without checking its connection limit
+- **What it did:** Claude Code moved `DB_URL` to Supabase's Session pooler (to fix
+  IPv6-only connections) but kept the pool sizes chosen for a direct connection: up to
+  14 connections for the API and 8 for the worker. The pooler allows 15 per project.
+- **How we caught it:** A load test for the usage limits sent 5 uploads at once. 2 were
+  accepted as expected, but the other 3 got a 500 instead of a 429; the log showed
+  `EMAXCONNSESSION max clients reached in session mode`.
+- **Fix:** Fixed pool sizes in one place (`POOL_SIZES`: API 8, worker 5, 2 spare); a busy
+  pool queues queries instead of opening more connections. Re-run: 8 parallel uploads
+  with a limit of 2 gave exactly 2 × 202 and 6 × 429.

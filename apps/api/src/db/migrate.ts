@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
-import { createPool } from "./pool.js";
+import { createPool, POOL_SIZES } from "./pool.js";
 
 const MIGRATIONS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../supabase/migrations");
 
@@ -16,7 +16,7 @@ const env = z
   .object({ DB_URL: z.string().min(1), DB_CA_CERT: z.string().optional() })
   .parse(process.env);
 
-const pool = createPool(env.DB_URL, env.DB_CA_CERT, 1);
+const pool = createPool(env.DB_URL, env.DB_CA_CERT, POOL_SIZES.migrate);
 
 try {
   await pool.query(`create table if not exists public.schema_migrations (
