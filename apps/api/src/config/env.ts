@@ -37,5 +37,11 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     console.error("Invalid environment variables:\n" + z.prettifyError(result.error));
     process.exit(1);
   }
+  if (result.data.NODE_ENV === "production" && !result.data.DB_CA_CERT) {
+    console.warn(
+      "DB_CA_CERT is not set: database connections are encrypted but the server's certificate " +
+        "is not verified. Set it to the Supabase CA certificate (Database settings → SSL).",
+    );
+  }
   return result.data;
 }
