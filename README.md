@@ -121,6 +121,26 @@ citation check) and memory (the chat's last turns, stored in Postgres).
 Deleting a document removes the answers that cited it. Model calls use `store: false`,
 so OpenAI does not keep the questions or passages.
 
+## Usage limits
+
+Anyone can sign up, and every upload (embeddings) and question (several model calls)
+costs money, so the API caps each user:
+
+| Limit | Default | Setting |
+|---|---|---|
+| Documents kept | 25 | `MAX_DOCUMENTS_PER_USER` |
+| Uploads (new documents and new versions) per rolling 24 hours | 20 | `MAX_UPLOADS_PER_DAY` |
+| Questions per rolling 24 hours | 100 | `MAX_QUESTIONS_PER_DAY` |
+| Answers in progress at once | 2 | — |
+
+Each use is a row in `usage_events` (who, what, when; no document text). It is checked
+and recorded under a per-user lock, so parallel requests can't get past a limit. Deleting
+a document doesn't give its upload back, otherwise upload–delete–upload would get
+around the limit. A request that fails on our side (storage error, model error) is given
+back. When a limit is reached the API answers 429 with a plain message such as "You can
+upload again in about 3 hours"; the documents page shows what's left, and the chat shows
+the remaining questions once fewer than 10 are left.
+
 ## Repo layout
 
 | Path | What |

@@ -6,11 +6,13 @@ import Link from "next/link";
 import type { ProcessingStage, WorkspaceDocument } from "@/lib/workspace/types";
 
 import { CHAT_PATH } from "./sidebar";
+import { documentsNote } from "@/lib/workspace/usage";
+
 import { useWorkspace } from "./workspace-provider";
 
 /** The documents page: one table with everything you can do to a document. */
 export function DocumentsPanel() {
-  const { state, dispatch, loadState, reloadDocuments, startUpload, confirmDelete } = useWorkspace();
+  const { state, dispatch, loadState, reloadDocuments, startUpload, confirmDelete, usage } = useWorkspace();
   const { documents } = state;
 
   return (
@@ -23,6 +25,7 @@ export function DocumentsPanel() {
               Every ready document is searched when you ask a question. Uploading a new version replaces the
               old one straight away.
             </p>
+            {usage && <p className="mt-2 text-xs text-slate-500">{documentsNote(usage, new Date())}</p>}
           </div>
           <button
             type="button"

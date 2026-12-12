@@ -7,6 +7,7 @@ import { createPgChatsRepository } from "./modules/chats/chats.repository.js";
 import { createPgDocumentsRepository } from "./modules/documents/documents.repository.js";
 import { EventHub } from "./modules/events/event-hub.js";
 import { listenForDocumentEvents } from "./modules/events/pg-listener.js";
+import { createPgUsageRepository } from "./modules/usage/usage.repository.js";
 import { createOpenAIAgent } from "./rag/ask/agent.js";
 import { createAsker } from "./rag/ask/answer.js";
 import { createPgRetriever, SEARCH_SESSION_SETTINGS } from "./rag/ask/retrieve.js";
@@ -27,6 +28,12 @@ const app = createApp({
   storage: createSupabaseStorage(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY),
   events,
   chats: createPgChatsRepository(pool),
+  usage: createPgUsageRepository(pool),
+  limits: {
+    documents: env.MAX_DOCUMENTS_PER_USER,
+    uploadsPerDay: env.MAX_UPLOADS_PER_DAY,
+    questionsPerDay: env.MAX_QUESTIONS_PER_DAY,
+  },
   ask: createAsker({
     embedder: createOpenAIEmbedder(env.OPENAI_API_KEY, env.OPENAI_EMBEDDING_MODEL),
     retriever: createPgRetriever(pool),

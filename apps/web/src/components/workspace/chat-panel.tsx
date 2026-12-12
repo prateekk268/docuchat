@@ -13,6 +13,7 @@ import {
   type AskBlocker,
 } from "@/lib/workspace/reducer";
 import type { ChatScope, WorkspaceDocument } from "@/lib/workspace/types";
+import { questionsLeft, questionsNote } from "@/lib/workspace/usage";
 
 import { Message } from "./message";
 import { DOCUMENTS_PATH } from "./sidebar";
@@ -24,7 +25,7 @@ import { useWorkspace } from "./workspace-provider";
  * started that way. The scope is picked on an empty chat and fixed after that.
  */
 export function ChatPanel() {
-  const { state, dispatch, ask } = useWorkspace();
+  const { state, dispatch, ask, usage } = useWorkspace();
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -33,7 +34,9 @@ export function ChatPanel() {
   const readyCount = searchableDocuments(state).length;
   const processingCount = state.documents.filter((d) => d.status === "processing").length;
   const blocker = askBlocker(state);
-  const canAsk = blocker === null;
+  const outOfQuestions = questionsLeft(usage) === 0;
+  const canAsk = blocker === null && !outOfQuestions;
+  const usageNote = usage ? questionsNote(usage, new Date()) : null;
   const answering = isAnswering(conversation);
   const messageCount = conversation?.messages.length ?? 0;
   // Grows while an answer streams in, so the view follows it.
@@ -86,10 +89,10 @@ export function ChatPanel() {
             ) : (
               <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-slate-500">
                 <span
-                  className={`size-1.5 rounded-full ${canAsk ? "bg-emerald-500" : "bg-slate-300"}`}
+                  className={`size-1.5 rounded-full ${blocker === null ? "bg-emerald-500" : "bg-slate-300"}`}
                   aria-hidden="true"
                 />
-                {canAsk
+                {blocker === null
                   ? `Answers from all ${readyCount} ready ${readyCount === 1 ? "document" : "documents"}`
                   : "No ready documents yet"}
                 {processingCount > 0 && (
@@ -142,6 +145,18 @@ export function ChatPanel() {
                 {blockerText(blocker, scope.documentName)}
               </p>
             )}
+            {usageNote && blocker === null && (
+              <p
+                role="status"
+                className={
+                  outOfQuestions
+                    ? "mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                    : "mb-2 px-1 text-xs text-slate-500"
+                }
+              >
+                {usageNote}
+              </p>
+            )}
             <label htmlFor="question" className="sr-only">
               Ask a question about your documents
             </label>
@@ -158,7 +173,9 @@ export function ChatPanel() {
                     ? scope.kind === "document"
                       ? `Ask about ${scope.documentName}…`
                       : "Ask a question about your documents…"
-                    : blocker === "no_documents"
+                    : outOfQuestions && blocker === null
+                      ? "You've reached today's question limit"
+                      : blocker === "no_documents"
                       ? "Upload a document to start asking questions"
                       : blocker === "processing"
                         ? "Waiting for the document to be ready…"

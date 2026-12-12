@@ -6,6 +6,8 @@ import { z } from "zod";
 
 import { currentUser } from "../../middleware/require-auth.js";
 import { storagePath, type DocumentStorage } from "../../storage/document-storage.js";
+import type { UsageLimits, UsageRepository } from "../usage/usage.repository.js";
+import { limitMessages } from "../usage/usage.routes.js";
 
 import type { DocumentsRepository, NewUpload } from "./documents.repository.js";
 import { checkUpload, cleanFileName, decodeMultipartName, MAX_UPLOAD_BYTES } from "./file-check.js";
@@ -14,7 +16,12 @@ type DocumentsRouterDeps = {
   requireAuth: RequestHandler;
   repository: DocumentsRepository;
   storage: DocumentStorage;
+  usage: UsageRepository;
+  limits: UsageLimits;
 };
+
+/** A stored file plus the upload it used from the user's daily limit (refunded if saving fails). */
+type StoredUpload = NewUpload & { usageId: string };
 
 const idParam = z.object({ id: z.uuid() });
 
@@ -35,15 +42,19 @@ const receiveFile: RequestHandler = (req, res, next) => {
   });
 };
 
-export function createDocumentsRouter({ requireAuth, repository, storage }: DocumentsRouterDeps): Router {
+export function createDocumentsRouter({ requireAuth, repository, storage, usage, limits }: DocumentsRouterDeps): Router {
   const router = Router();
 
-  /** Checks the file, stores it, and returns what to save. Responds and returns null on a bad file. */
+  /**
+   * Checks the file and the user's limits, stores the file, and returns what to save.
+   * Responds and returns null on a bad file or a reached limit.
+   */
   async function storeUpload(
     req: Parameters<RequestHandler>[0],
     res: Parameters<RequestHandler>[1],
     documentId: string,
-  ): Promise<NewUpload | null> {
+    isNewDocument: boolean,
+  ): Promise<StoredUpload | null> {
     const file = req.file;
     if (!file) {
       res.status(400).json({ error: 'Send exactly one file in the "file" field.' });
@@ -57,10 +68,26 @@ export function createDocumentsRouter({ requireAuth, repository, storage }: Docu
     }
 
     const user = currentUser(req);
+    if (isNewDocument && (await usage.documentCount(user.id)) >= limits.documents) {
+      res.status(429).json({ error: limitMessages.documents(limits.documents) });
+      return null;
+    }
+    const claim = await usage.claim(user.id, "upload", limits.uploadsPerDay);
+    if (!claim.allowed) {
+      res.status(429).json({ error: limitMessages.uploads(limits.uploadsPerDay, claim.retryAt) });
+      return null;
+    }
+
     const versionId = randomUUID();
     const path = storagePath(user.id, documentId, versionId);
-    await storage.put(path, file.buffer, check.mimeType);
+    try {
+      await storage.put(path, file.buffer, check.mimeType);
+    } catch (err) {
+      await refund(user.id, claim.id);
+      throw err;
+    }
     return {
+      usageId: claim.id,
       userId: user.id,
       documentId,
       versionId,
@@ -72,11 +99,18 @@ export function createDocumentsRouter({ requireAuth, repository, storage }: Docu
     };
   }
 
-  /** Don't leave a file in Storage that no row points to. */
-  async function discard(path: string): Promise<void> {
-    await storage.remove([path]).catch((err: unknown) => {
+  async function refund(userId: string, usageId: string): Promise<void> {
+    await usage.refund(userId, usageId).catch((err: unknown) => {
+      console.error("Could not refund an upload:", err instanceof Error ? err.message : err);
+    });
+  }
+
+  /** Nothing was saved: don't leave a file in Storage that no row points to, and give the upload back. */
+  async function discard(stored: StoredUpload): Promise<void> {
+    await storage.remove([stored.storagePath]).catch((err: unknown) => {
       console.error("Could not remove an unused upload:", err instanceof Error ? err.message : err);
     });
+    await refund(stored.userId, stored.usageId);
   }
 
   router.get("/documents", requireAuth, async (req, res) => {
@@ -85,12 +119,12 @@ export function createDocumentsRouter({ requireAuth, repository, storage }: Docu
 
   // Accept and respond: the file is stored and queued; processing happens in the worker.
   router.post("/documents", requireAuth, receiveFile, async (req, res) => {
-    const stored = await storeUpload(req, res, randomUUID());
+    const stored = await storeUpload(req, res, randomUUID(), true);
     if (!stored) return;
     try {
       res.status(202).json({ document: await repository.create(stored) });
     } catch (err) {
-      await discard(stored.storagePath);
+      await discard(stored);
       throw err;
     }
   });
@@ -99,17 +133,17 @@ export function createDocumentsRouter({ requireAuth, repository, storage }: Docu
     const params = idParam.safeParse(req.params);
     if (!params.success) return void res.status(404).json({ error: "Document not found" });
 
-    const stored = await storeUpload(req, res, params.data.id);
+    const stored = await storeUpload(req, res, params.data.id, false);
     if (!stored) return;
     let result: Awaited<ReturnType<DocumentsRepository["addVersion"]>>;
     try {
       result = await repository.addVersion(stored);
     } catch (err) {
-      await discard(stored.storagePath);
+      await discard(stored);
       throw err;
     }
     if (result === "not_found" || result === "busy") {
-      await discard(stored.storagePath);
+      await discard(stored);
       return void (result === "not_found"
         ? res.status(404).json({ error: "Document not found" })
         : res.status(409).json({ error: "This document is still being processed. Try again when it's ready." }));

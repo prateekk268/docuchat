@@ -18,6 +18,7 @@ import { askQuestion, listConversations, type AskScope } from "@/lib/api/chats";
 import { ApiError } from "@/lib/api/client";
 import { deleteDocument, listDocuments, uploadDocument } from "@/lib/api/documents";
 import { listenToDocumentEvents, type DocumentEvent } from "@/lib/api/events";
+import { getUsage, type UsageDto } from "@/lib/api/usage";
 import { toChatMessage, toConversation, toWorkspaceDocument } from "@/lib/workspace/from-api";
 import {
   activeConversation,
@@ -45,6 +46,8 @@ type WorkspaceContextValue = {
   /** Whether the document list has loaded from the API. */
   loadState: LoadState;
   reloadDocuments: () => void;
+  /** The user's limits and what's used of them; null until loaded. */
+  usage: UsageDto | null;
   /** Asks in the open chat (or starts one) and streams the answer into it. */
   ask: (question: string) => void;
   startUpload: (target: UploadTarget) => void;
@@ -84,6 +87,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [deleting, setDeleting] = useState<WorkspaceDocument | null>(null);
   const [uploading, setUploading] = useState<UploadTarget | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [usage, setUsage] = useState<UsageDto | null>(null);
   const documentsRef = useRef<WorkspaceDocument[]>([]);
   const stateRef = useRef(state);
 
@@ -113,6 +117,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     },
     [router],
   );
+
+  // Usage is informational; the API enforces the limits, so a failed refresh is ignored.
+  const refreshUsage = useCallback(() => {
+    getUsage().then(setUsage, () => undefined);
+  }, []);
+
+  // When a used-up limit resets, check again so the page doesn't stay blocked.
+  useEffect(() => {
+    if (!usage) return;
+    const resets = [usage.questions, usage.uploads]
+      .filter((w) => w.used >= w.limit && w.resetsAt !== null)
+      .map((w) => Date.parse(w.resetsAt!));
+    if (resets.length === 0) return;
+    const timer = setTimeout(refreshUsage, Math.max(1000, Math.min(...resets) - Date.now() + 1000));
+    return () => clearTimeout(timer);
+  }, [usage, refreshUsage]);
 
   const reloadDocuments = useCallback(async () => {
     try {
@@ -163,6 +183,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       (conversations) => dispatch({ type: "conversations_loaded", conversations: conversations.map(toConversation) }),
       () => notify({ tone: "error", title: "Couldn't load your chats", body: "Reload the page to try again." }),
     );
+    refreshUsage();
     void listenToDocumentEvents(controller.signal, {
       onOpen: () => {
         if (opened) void reloadDocuments();
@@ -171,7 +192,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       onEvent,
     });
     return () => controller.abort();
-  }, [reloadDocuments, onEvent, notify]);
+  }, [reloadDocuments, onEvent, notify, refreshUsage]);
 
   const ask = useCallback((question: string) => {
     const current = stateRef.current;
@@ -195,23 +216,33 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         case "delta":
           return dispatch({ type: "answer_delta", ...target, text: event.text });
         case "done":
+          refreshUsage();
           return dispatch({
             type: "answer_finished",
             ...target,
             message: { ...(toChatMessage(event.message, scope) as AssistantMessage), id: messageId },
           });
         case "error":
+          refreshUsage();
           return dispatch({ type: "answer_failed", ...target, error: event.error });
       }
-    }).catch((err: unknown) => dispatch({ type: "answer_failed", ...target, error: errorMessage(err) }));
-  }, []);
+    }).catch((err: unknown) => {
+      refreshUsage();
+      dispatch({ type: "answer_failed", ...target, error: errorMessage(err) });
+    });
+  }, [refreshUsage]);
 
   async function upload(target: UploadTarget, file: File, onProgress: (percent: number) => void, signal: AbortSignal) {
-    const dto = await uploadDocument(file, {
-      ...(target.kind === "version" && { documentId: target.document.id }),
-      onProgress,
-      signal,
-    });
+    let dto;
+    try {
+      dto = await uploadDocument(file, {
+        ...(target.kind === "version" && { documentId: target.document.id }),
+        onProgress,
+        signal,
+      });
+    } finally {
+      refreshUsage();
+    }
     dispatch({ type: "document_upserted", document: toWorkspaceDocument(dto) });
     setUploading(null);
     notify({
@@ -227,6 +258,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     dispatch({ type: "delete_document", id: document.id });
     try {
       await deleteDocument(document.id);
+      refreshUsage();
     } catch (err) {
       notify({ tone: "error", title: `Couldn't delete ${document.name}`, body: errorMessage(err) });
       void reloadDocuments();
@@ -241,6 +273,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     signOut,
     loadState,
     reloadDocuments: () => void reloadDocuments(),
+    usage,
     ask,
     startUpload: setUploading,
     confirmDelete: setDeleting,

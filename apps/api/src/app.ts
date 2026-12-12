@@ -14,6 +14,8 @@ import { createDocumentsRouter } from "./modules/documents/documents.routes.js";
 import type { EventHub } from "./modules/events/event-hub.js";
 import { createEventsRouter } from "./modules/events/events.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
+import type { UsageLimits, UsageRepository } from "./modules/usage/usage.repository.js";
+import { createUsageRouter } from "./modules/usage/usage.routes.js";
 import type { Asker } from "./rag/ask/answer.js";
 import type { DocumentStorage } from "./storage/document-storage.js";
 
@@ -25,9 +27,12 @@ export type AppDeps = {
   events: EventHub;
   chats: ChatsRepository;
   ask: Asker;
+  usage: UsageRepository;
+  limits: UsageLimits;
 };
 
-export function createApp({ env, verifyToken, documents, storage, events, chats, ask }: AppDeps): Express {
+export function createApp(deps: AppDeps): Express {
+  const { env, verifyToken, documents, storage, events, chats, ask, usage, limits } = deps;
   const app = express();
   const requireAuth = createRequireAuth(verifyToken);
 
@@ -38,9 +43,10 @@ export function createApp({ env, verifyToken, documents, storage, events, chats,
 
   app.use("/health", healthRouter);
   app.use(createAuthRouter(requireAuth));
-  app.use(createDocumentsRouter({ requireAuth, repository: documents, storage }));
+  app.use(createDocumentsRouter({ requireAuth, repository: documents, storage, usage, limits }));
   app.use(createEventsRouter(requireAuth, events));
-  app.use(createChatsRouter({ requireAuth, repository: chats, ask }));
+  app.use(createChatsRouter({ requireAuth, repository: chats, ask, usage, limits }));
+  app.use(createUsageRouter({ requireAuth, usage, limits }));
 
   app.use(notFound);
   app.use(errorHandler);

@@ -3,15 +3,19 @@ import { z } from "zod";
 
 import { currentUser } from "../../middleware/require-auth.js";
 import type { Asker } from "../../rag/ask/answer.js";
+import type { UsageLimits, UsageRepository } from "../usage/usage.repository.js";
+import { limitMessages } from "../usage/usage.routes.js";
 
 import type { AskEvent, ChatScopeDto } from "./chat-dto.js";
 import { askRequestSchema } from "./chat-dto.js";
-import { titleFrom, type AskBlocker, type ChatsRepository } from "./chats.repository.js";
+import { titleFrom, type AskBlocker, type ChatsRepository, type Readiness } from "./chats.repository.js";
 
 type ChatsRouterDeps = {
   requireAuth: RequestHandler;
   repository: ChatsRepository;
   ask: Asker;
+  usage: UsageRepository;
+  limits: UsageLimits;
 };
 
 const idParam = z.object({ id: z.uuid() });
@@ -47,7 +51,7 @@ function openEventStream(res: Response): (event: AskEvent) => void {
   };
 }
 
-export function createChatsRouter({ requireAuth, repository, ask }: ChatsRouterDeps): Router {
+export function createChatsRouter({ requireAuth, repository, ask, usage, limits }: ChatsRouterDeps): Router {
   const router = Router();
   const answering = new Map<string, number>();
 
@@ -87,50 +91,36 @@ export function createChatsRouter({ requireAuth, repository, ask }: ChatsRouterD
     const readiness = await repository.readiness(user.id, scope);
     if (readiness.blocker) return void res.status(409).json({ error: blockerMessage(readiness.blocker, scope) });
 
-    if (!existing && !(await repository.create(user.id, { id: conversationId, title: titleFrom(question), scope }))) {
-      // The id belongs to another user's chat (or this user's, created a moment ago).
-      if (!(await repository.find(user.id, conversationId))) return void res.status(404).json({ error: "Not found" });
-    }
-
+    // Answers in progress are counted synchronously, so parallel requests can't slip past.
     const running = answering.get(user.id) ?? 0;
     if (running >= MAX_ANSWERS_PER_USER) {
       return void res.status(429).json({ error: "Wait for your other answers to finish, then try again." });
     }
     answering.set(user.id, running + 1);
-
-    const controller = new AbortController();
-    res.on("close", () => {
-      if (!res.writableEnded) controller.abort();
-    });
-
     try {
-      const history = await repository.history(user.id, conversationId);
-      const saved = await repository.addQuestion(user.id, conversationId, question);
-      const send = openEventStream(res);
-      send({ type: "question", message: saved });
+      const quota = await usage.claim(user.id, "question", limits.questionsPerDay);
+      if (!quota.allowed) {
+        return void res.status(429).json({ error: limitMessages.questions(limits.questionsPerDay, quota.retryAt) });
+      }
+      // A question that fails on our side doesn't count against the user's daily limit.
+      const giveBack = () =>
+        usage.refund(user.id, quota.id).catch((err: unknown) => {
+          console.error("Could not refund a question:", err instanceof Error ? err.message : err);
+        });
 
       try {
-        const result = await ask(
-          {
-            userId: user.id,
-            documentId: scope.kind === "document" ? scope.documentId : null,
-            documentNames: readiness.documentNames,
-            question,
-            history,
-          },
-          { stage: (stage) => send({ type: "stage", stage }), delta: (text) => send({ type: "delta", text }) },
-          controller.signal,
-        );
-        if (controller.signal.aborted) return;
-        const message = await repository.saveAnswer(user.id, conversationId, result, readiness.searchable);
-        send({ type: "done", message });
+        if (!existing && !(await repository.create(user.id, { id: conversationId, title: titleFrom(question), scope }))) {
+          // The id belongs to another user's chat (or this user's, created a moment ago).
+          if (!(await repository.find(user.id, conversationId))) {
+            await giveBack();
+            return void res.status(404).json({ error: "Not found" });
+          }
+        }
+        const outcome = await streamAnswer(res, { repository, ask }, { userId: user.id, conversationId, question, scope, readiness });
+        if (outcome === "failed") await giveBack();
       } catch (err) {
-        if (controller.signal.aborted) return;
-        // The stack only: never the question, passages or answer.
-        console.error("Answer failed:", err instanceof Error ? err.stack : err);
-        send({ type: "error", error: ANSWER_FAILED });
-      } finally {
-        res.end();
+        await giveBack();
+        throw err;
       }
     } finally {
       const left = (answering.get(user.id) ?? 1) - 1;
@@ -140,4 +130,59 @@ export function createChatsRouter({ requireAuth, repository, ask }: ChatsRouterD
   });
 
   return router;
+}
+
+type AnswerRequest = {
+  userId: string;
+  conversationId: string;
+  question: string;
+  scope: ChatScopeDto;
+  readiness: Readiness;
+};
+
+/**
+ * Saves the question, streams the answer (Server-Sent Events) and saves it. Returns
+ * "failed" when answering failed on our side, "done" otherwise (including when the
+ * user closed the page: the model calls were made).
+ */
+async function streamAnswer(
+  res: Response,
+  { repository, ask }: { repository: ChatsRepository; ask: Asker },
+  { userId, conversationId, question, scope, readiness }: AnswerRequest,
+): Promise<"done" | "failed"> {
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) controller.abort();
+  });
+
+  const history = await repository.history(userId, conversationId);
+  const saved = await repository.addQuestion(userId, conversationId, question);
+  const send = openEventStream(res);
+  send({ type: "question", message: saved });
+
+  try {
+    const result = await ask(
+      {
+        userId,
+        documentId: scope.kind === "document" ? scope.documentId : null,
+        documentNames: readiness.documentNames,
+        question,
+        history,
+      },
+      { stage: (stage) => send({ type: "stage", stage }), delta: (text) => send({ type: "delta", text }) },
+      controller.signal,
+    );
+    if (controller.signal.aborted) return "done";
+    const message = await repository.saveAnswer(userId, conversationId, result, readiness.searchable);
+    send({ type: "done", message });
+    return "done";
+  } catch (err) {
+    if (controller.signal.aborted) return "done";
+    // The stack only: never the question, passages or answer.
+    console.error("Answer failed:", err instanceof Error ? err.stack : err);
+    send({ type: "error", error: ANSWER_FAILED });
+    return "failed";
+  } finally {
+    res.end();
+  }
 }

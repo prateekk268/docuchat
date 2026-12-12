@@ -6,6 +6,13 @@ import type { AskCallbacks, Asker, AskInput, AskResult } from "../../src/rag/ask
 import type { HistoryTurn } from "../../src/rag/ask/prompts.js";
 import type { DocumentDto } from "../../src/modules/documents/document-dto.js";
 import type { DocumentsRepository, NewUpload } from "../../src/modules/documents/documents.repository.js";
+import {
+  USAGE_WINDOW_MS,
+  type Claim,
+  type UsageKind,
+  type UsageRepository,
+  type UsageSummary,
+} from "../../src/modules/usage/usage.repository.js";
 import type { DocumentStorage } from "../../src/storage/document-storage.js";
 
 export class MemoryStorage implements DocumentStorage {
@@ -169,4 +176,47 @@ export class FakeAsker {
     this.calls.push(input);
     return this.respond(input, callbacks);
   };
+}
+
+/** Same rules as the Postgres usage repository: a rolling 24-hour window per user and kind. */
+export class MemoryUsage implements UsageRepository {
+  readonly events: { id: string; userId: string; kind: UsageKind; at: Date }[] = [];
+  /** Tests move the clock forward to check when limits reset. */
+  now = () => new Date();
+
+  constructor(private readonly documents: MemoryDocuments) {}
+
+  private inWindow(userId: string, kind: UsageKind) {
+    const since = this.now().getTime() - USAGE_WINDOW_MS;
+    return this.events.filter((e) => e.userId === userId && e.kind === kind && e.at.getTime() > since);
+  }
+
+  async claim(userId: string, kind: UsageKind, limit: number): Promise<Claim> {
+    const used = this.inWindow(userId, kind);
+    if (used.length >= limit) {
+      const oldest = Math.min(...used.map((e) => e.at.getTime()));
+      return { allowed: false, retryAt: new Date(oldest + USAGE_WINDOW_MS) };
+    }
+    const id = randomUUID();
+    this.events.push({ id, userId, kind, at: this.now() });
+    return { allowed: true, id };
+  }
+
+  async refund(userId: string, id: string) {
+    const i = this.events.findIndex((e) => e.id === id && e.userId === userId);
+    if (i >= 0) this.events.splice(i, 1);
+  }
+
+  async documentCount(userId: string) {
+    return (await this.documents.list(userId)).length;
+  }
+
+  async summary(userId: string): Promise<UsageSummary> {
+    const window = (kind: UsageKind) => {
+      const used = this.inWindow(userId, kind);
+      const oldest = used.length > 0 ? Math.min(...used.map((e) => e.at.getTime())) : null;
+      return { used: used.length, resetsAt: oldest === null ? null : new Date(oldest + USAGE_WINDOW_MS) };
+    };
+    return { documents: await this.documentCount(userId), uploads: window("upload"), questions: window("question") };
+  }
 }

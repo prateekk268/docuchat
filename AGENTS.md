@@ -60,7 +60,7 @@ apps/api/        Express API
   src/config/env.ts    zod-validated env, fails fast
   src/db/              pg pool + transactions, migrate.ts (applies supabase/migrations)
   src/jobs/queue.ts    Queue names, job payload schemas, jobs queued inside DB transactions
-  src/modules/<feature>/   routes, validation, queries kept together (auth, documents, events, chats)
+  src/modules/<feature>/   routes, validation, queries kept together (auth, documents, events, chats, usage)
   src/rag/             parse.ts (PDF/DOCX/text → pages), chunk.ts (structure-aware chunking),
                        embed.ts (OpenAI), process-version.ts (the staged pipeline)
   src/rag/ask/         answer.ts (the question pipeline), retrieve.ts (hybrid search SQL),
@@ -164,6 +164,16 @@ change both.
 
 - The workspace is kept alive by Next.js when hidden (see Conventions): reset transient
   UI (dialogs, drawers, drafts) in a `useLayoutEffect` cleanup, keep the chat state.
+
+## Usage limits and connections
+
+- Anything that costs money per user is capped in the API (`src/modules/usage`): documents
+  kept, uploads and questions per rolling 24 hours (env `MAX_*`), recorded in
+  `usage_events` under a per-user advisory lock. Check the limit before doing paid work;
+  refund only failures on our side, never deletes. A new paid action gets a limit too.
+- `DB_URL` is Supabase's Session pooler (15 clients). Pool sizes are fixed in
+  `POOL_SIZES` (API 8, worker 5 including pg-boss and LISTEN); a new pool or process
+  must fit in that budget.
 
 ## Commands (run from the repo root)
 
