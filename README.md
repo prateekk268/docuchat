@@ -3,9 +3,18 @@
 Sign up, upload your own documents (PDF, DOCX, TXT) and ask questions in plain language.
 Every answer cites the document and page it came from.
 
-> Work in progress. Done so far: monorepo setup, landing page, sign-up and log-in, the
-> dashboard, document upload (stored privately, then parsed, chunked and embedded in the
-> background with live progress), and cited answers streamed into saved chats.
+**Live:** https://docuchat-mocha.vercel.app (sign up with an email and password).
+
+What it does: email + password accounts; private uploads (PDF, DOCX, Markdown, text, up to
+25 MB) processed in the background with live progress; new versions that replace the old
+one in search; chats over all your documents or one; streamed answers that cite document,
+version and page, with the exact passage one click away; "not found" instead of a guess;
+delete that removes the file, its passages and the answers that cited it; and per-user
+usage limits.
+
+Contents: [Run locally](#run-locally) · [Deploy](#deploy) · [How it works](#how-sign-in-works) ·
+[Decisions and trade-offs](#decisions-and-trade-offs) · [What I chose not to build](#what-i-chose-not-to-build) ·
+[Biggest risks](#biggest-risks) · [AI setup](#ai-setup)
 
 ## Run locally
 
@@ -125,8 +134,8 @@ A new version takes the old one out of search the moment it is uploaded. Deletin
 document removes its rows and chunks at once, and its files through a retried job.
 
 **Chunking.** Done in code, following the document's structure: a heading starts a new
-chunk, paragraphs stay whole where they fit (about 300 tokens, 450 max), tables are never
-split mid-row (big ones are split by rows with the header repeated), every chunk keeps
+chunk, paragraphs stay whole where they fit (about 300 tokens, 450 max), Markdown tables
+are never split mid-row (big ones are split by rows with the header repeated), every chunk keeps
 its page range and heading path, and neighbouring chunks overlap by a sentence or two.
 Once a chunk holds about 120 tokens it ends at the next page break, so most citations
 name a single page instead of a range.
@@ -189,6 +198,113 @@ back. When a limit is reached the API answers 429 with a plain message such as "
 upload again in about 3 hours"; the documents page shows what's left, and the chat shows
 the remaining questions once fewer than 10 are left.
 
+## Decisions and trade-offs
+
+**Abstain unless the documents clearly answer.** Users said a wrong answer is worse than
+none, so every step can stop with "not found": no search results, no passage graded 2+ by
+the grader, the model replying `NOT_FOUND`, or an answer without a valid citation. The cost
+is an extra model call per question (grading) and some answerable questions coming back
+"not found" when the wording is far from the document's. I chose that over confident
+guesses. This is the decision I'd defend hardest.
+
+**A fixed workflow, not an agent.** Scope, abstention and the citation check are code
+paths, so they hold every time, and cost and latency are predictable. An agent loop would
+handle odd multi-step questions better, but it could skip a check or search outside the
+chat's scope.
+
+**Citations checked by the server, not trusted from the model.** The model can only cite
+passages the server sent; anything else is dropped, and the saved citation keeps the
+passage text and version, so the source panel shows exactly what the answer used, even
+after a new version is uploaded.
+
+**Small, page-aligned chunks.** About 300 tokens, ending at a page break once a chunk has
+about 120 tokens, so a citation names one page instead of "pages 4–9". More chunks means
+more rows to search, which pgvector's HNSW index handles easily at this size.
+
+**A new version leaves search the moment it is uploaded,** not when it finishes
+processing. For a few seconds to minutes that document can't answer anything, but it can
+never answer from the old version. Keeping the old one searchable until the new one is
+ready was considered and rejected (see `docs/ai-usage.md`).
+
+**Everything in Postgres.** Vectors (pgvector), full-text search, the job queue (pg-boss)
+and usage counts all live in the one Supabase database. Uploading stores the file, saves
+the version and queues its job in one transaction, so there is never a version without a
+job; and deleting is one transaction too. Hybrid search (vectors for meaning, full text for
+exact names and numbers) runs as one SQL query with the user filter inside it. The cost: a
+dedicated vector database or queue would scale further, and Postgres connections become
+the limit (see risks).
+
+**The Express API is the only way to the data.** Supabase's Data API is turned off, and
+row-level security is enabled with no policies, so the browser can't read tables
+directly. The API verifies the user's token against Supabase's public keys and filters
+every query by that user; tests check that another user's documents and chats can't be
+changed, posted to or searched. The trade-off is that a missed filter in the API code would not
+be caught by the database.
+
+**Upload returns at once; a separate worker does the work.** Parsing and embedding a long
+PDF takes from seconds to minutes, so the API answers `202` and the worker reports each
+stage live. Failures the user can fix (scanned or password-protected PDF) say so plainly;
+others are retried with backoff.
+
+**One cheap, fast model for everything.** `gpt-5.4-mini` routes, grades and answers, and
+`text-embedding-3-small` embeds. With passages graded first, a small model is enough to
+write a cited answer, and it keeps answers fast and cheap. Every call sends
+`store: false`. (OpenAI only, because that's the key I had.)
+
+## What I chose not to build
+
+| Not built | Why |
+|---|---|
+| OCR for scanned PDFs | It needs a separate OCR service and its errors would undermine "a wrong answer is worse than none". Scanned PDFs fail with a clear message instead. |
+| Layout-aware PDF table extraction | PDF text comes out as plain lines, so a table's cells lose their boundaries. Proper table detection (a layout model or a paid parser) was too big for 48 hours. Markdown tables keep their structure. |
+| Page numbers and tables for Word files | `.docx` has no fixed pages; Word answers cite the document without a page. |
+| Password reset, social login, email confirmation in the demo | Email + password was enough to show privacy per user. Confirmation is supported but off so testers can start straight away. |
+| Sharing, teams, folders | Every user said their documents are private; sharing is a different security model. |
+| An answer-quality eval set | The automated tests cover the rules in code (scope, abstention, citations, deletes, limits). Answer quality was checked by hand with synthetic documents. A labelled question set would be the next thing to build. |
+| More than one API or worker instance | The database pooler allows 15 connections, and the pool sizes are budgeted for one of each. |
+| Monitoring and error tracking | Logs only (never document text). For real users I'd add error tracking and an alert on failed jobs. |
+
+## Biggest risks
+
+1. **A cited answer that is still wrong.** The server checks that each citation points
+   at a passage it sent, not that the passage supports the sentence. A model can misread
+   a table or a negation and still cite the right page. Users can check the passage in
+   one click, but many won't. Next step: a second check that each sentence is supported
+   by its passage, and an eval set to measure it.
+2. **Tables in PDFs.** Users said their files are long PDFs full of tables, and PDF tables
+   lose their cell boundaries (see above). Numbers from wide tables are where a wrong
+   answer is most likely.
+3. **Prompt injection is reduced, not removed.** Document text is sent as JSON data and
+   every prompt says it's untrusted. The damage is limited (the model has no tools, sees
+   only that user's own documents, and conversational replies see no document text), but
+   a hostile document could still bend an answer about itself.
+4. **Privacy depends on the API code.** Row-level security blocks direct access, but the
+   API connects as a privileged user, so one query without the user filter would leak
+   data. Tests cover the existing routes; every new route needs the same.
+5. **Cost and abuse.** Anyone can sign up. Limits are per account (documents, uploads,
+   questions per day), so someone with many email addresses could still run up OpenAI
+   costs. Turning on email confirmation and adding a global daily budget would close it.
+6. **Capacity.** One worker processes two documents at a time, and the whole app shares
+   15 database connections. A burst of uploads queues up (with honest status), and a
+   burst of questions waits for connections. Fine for a demo, not for a launch.
+7. **"Delete means gone" has limits outside the app.** Rows, passages and answers go in
+   one transaction and the file through a retried job, but database backups keep deleted
+   rows until they expire, and the text was sent to OpenAI, which can keep API data for a
+   limited time for abuse monitoring even with `store: false`.
+
+## AI setup
+
+- [`AGENTS.md`](AGENTS.md): the rules both Claude Code and Codex follow (product rules
+  from the user quotes, stack, layout, answering and upload rules, conventions).
+  [`CLAUDE.md`](CLAUDE.md) imports it, so there's one source of truth.
+- [`apps/web/AGENTS.md`](apps/web/AGENTS.md): Next.js 16 notes, so the agents read the
+  installed docs instead of guessing from older versions.
+- [`docs/ai-usage.md`](docs/ai-usage.md): where the AI was wrong and how it was caught.
+  The clearest example: grading showed the model only the first 1500 characters of each
+  passage, so facts near the end of a chunk were graded irrelevant and the app said "not
+  found" for things that were in the document. It was found by testing a 41-page manual
+  and tracing a missing fact through search (found, ranked first) to grading (scored 0).
+
 ## Repo layout
 
 | Path | What |
@@ -196,10 +312,10 @@ the remaining questions once fewer than 10 are left.
 | `apps/web` | Next.js 16 + Tailwind CSS 4 frontend |
 | `apps/api` | Express 5 API and background worker (TypeScript, ESM) |
 | `supabase/migrations` | Database schema (documents, versions, chunks, chats) and the private bucket |
-| `docs/` | Architecture notes and AI-usage log |
+| `docs/` | AI-usage log |
 | `AGENTS.md` / `CLAUDE.md` | Instructions for AI coding agents |
 
 ## Stack and hosting
 
 Next.js on Vercel, Express API and worker on Railway, Supabase for auth, Postgres +
-pgvector and file storage, pg-boss for jobs, OpenAI for embeddings and answers. Decisions, trade-offs and risks will be written up here as features land.
+pgvector and file storage, pg-boss for jobs, OpenAI for embeddings and answers.

@@ -12,9 +12,13 @@ Tools used: Claude Code and Codex. Shared instructions live in [`AGENTS.md`](../
 - **How we caught it:** Compared the real document version with its queue record:
   the version was queued with no chunks, while the job was failed after three retries
   with `ENOTFOUND`. The system resolver failed, but alternate DNS and the database worked.
-- **Fix:** Added opt-in fallback DNS for database sockets without pinning an IP or
-  changing TLS hostnames. The worker reconciles terminal jobs at startup and every
-  minute, and does not fail versions with live jobs or completed processing.
+- **Fix:** The worker reconciles terminal jobs at startup and every minute, and does
+  not fail versions with live jobs or completed processing. That part stayed.
+- **Later corrected:** The first fix also added a fallback DNS setting for database
+  sockets. That treated the symptom: the real cause was that the direct database host
+  is IPv6-only and the network's IPv6 was unreliable. `DB_URL` now uses Supabase's
+  Session pooler (IPv4), startup retries instead of crashing, and the DNS fallback was
+  removed.
 
 <!-- Add an entry whenever an agent's output was wrong. Format:
 ### Short title
