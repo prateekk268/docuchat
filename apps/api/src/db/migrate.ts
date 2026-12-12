@@ -1,6 +1,7 @@
 /**
  * Applies supabase/migrations/*.sql in name order, each once, each in a transaction.
- * Usage: npm run db:migrate -w @docuchat/api
+ * Usage: npm run db:migrate (from source), or npm run db:migrate:built after a build
+ * (production, where dev dependencies such as tsx may be removed).
  */
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";

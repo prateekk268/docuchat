@@ -185,6 +185,10 @@ npm run dev        # web on :3000, api on :4000, and the worker
 npm run check      # typecheck + lint + test + build — must pass before every commit
 ```
 
+Production (Railway, see README "Deploy"): `npm run build:api`, then `npm run start:api`
+or `npm run start:worker`; migrations with `npm run db:migrate:built` (compiled, no tsx:
+dev dependencies may be pruned).
+
 Single workspace: `npm run <script> -w @docuchat/web` or `-w @docuchat/api`.
 
 ## Conventions

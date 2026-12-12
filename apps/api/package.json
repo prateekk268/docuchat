@@ -15,7 +15,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts"
+    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
+    "db:migrate:built": "node --env-file-if-exists=.env dist/db/migrate.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",

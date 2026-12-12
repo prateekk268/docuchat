@@ -46,6 +46,54 @@ In the Supabase dashboard, under **Authentication**:
 | Minimum password length | 8 | Matches the sign-up form's check, so the server enforces it too |
 | URL Configuration → Site URL | The web app's URL | Where Supabase sends users back from email links |
 
+## Deploy
+
+The web app runs on Vercel; the API and the worker run on Railway as two services from
+this repo; Supabase stays as it is. Deploy in this order, because each step needs the
+URL from the one before.
+
+**1. Supabase**
+
+- `DB_URL`: Connect → **Session pooler** connection string (port 5432).
+- `DB_CA_CERT`: Database settings → SSL → download the CA certificate and paste its
+  contents. Without it the connection is encrypted but the server isn't verified, and the
+  API logs a warning.
+- Migrations run on every API deploy (the pre-deploy command below), so there's nothing
+  to run by hand.
+
+**2. Railway: two services from this repo** (leave the root directory as the repo root:
+the apps share one lockfile)
+
+| Setting | API service | Worker service |
+|---|---|---|
+| Build command | `npm run build:api` | `npm run build:api` |
+| Start command | `npm run start:api` | `npm run start:worker` |
+| Pre-deploy command | `npm run db:migrate:built` | none |
+| Healthcheck path | `/health` | none |
+| Watch paths | `/apps/api/**`, `/supabase/**`, `/package-lock.json` | same |
+| Networking | Generate a public domain | none (no HTTP) |
+| Replicas | 1 | 1 |
+
+Variables for both services (Railway's shared variables save typing them twice):
+`NODE_ENV=production`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `DB_URL`, `DB_CA_CERT`,
+`OPENAI_API_KEY`, `AGENT_API_KEY`. The API also needs `WEB_ORIGIN`, the Vercel URL
+(set it after step 3; until then the browser's requests are refused by CORS). Railway
+sets `PORT`. Node 24 comes from `engines` in `package.json`. Keep one replica each: the
+connection budget (`POOL_SIZES`) assumes one API and one worker.
+
+**3. Vercel**
+
+- Import the repo, set **Root Directory** to `apps/web` (Next.js is detected).
+- Variables: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and
+  `NEXT_PUBLIC_API_URL` = the Railway API's public URL (`https://…up.railway.app`).
+
+**4. Connect them**
+
+- Railway API: set `WEB_ORIGIN` to the Vercel URL (`https://….vercel.app`, no trailing slash).
+- Supabase → Authentication → URL Configuration: **Site URL** = the Vercel URL, and add
+  `https://….vercel.app/**` to Redirect URLs (used by confirmation emails if turned on).
+- Check: sign up on the Vercel URL, upload a PDF, wait for "ready", ask a question.
+
 ## How sign-in works
 
 1. The sign-up and log-in forms take an email and a password, check them in the
