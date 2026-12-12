@@ -1,9 +1,9 @@
-/**
- * Shapes the dashboard renders. The demo data uses them today; the API responses
- * will be mapped onto them when documents and chat are real.
- */
+/** Shapes the dashboard renders. Documents and chats are mapped from the API (see from-api.ts). */
 
 export type DocumentStatus = "ready" | "processing" | "failed";
+
+/** Where a processing document is in the pipeline. */
+export type ProcessingStage = "queued" | "parsing" | "chunking" | "embedding";
 
 export type WorkspaceDocument = {
   id: string;
@@ -11,10 +11,14 @@ export type WorkspaceDocument = {
   /** The active version. Only this version is ever used for answers. */
   version: number;
   status: DocumentStatus;
+  /** Set while processing. */
+  stage: ProcessingStage | null;
+  /** 0–100 across all stages. */
+  progress: number;
   pageCount: number | null;
   /** Short plain-language summary, so users know what's in files others wrote. */
   summary: string | null;
-  failureReason?: string;
+  failureReason: string | null;
 };
 
 export type ExtractedTable = {
@@ -24,16 +28,24 @@ export type ExtractedTable = {
 };
 
 export type Citation = {
+  /** Unique across all answers. */
   id: string;
   documentId: string;
   documentName: string;
   /** The document version the passage was taken from. */
   version: number;
-  page: number;
+  /** Heading path at the start of the passage, e.g. "Termination > Fees". */
+  heading: string | null;
+  /** Null for formats without pages (Word, Markdown, plain text). */
+  pageStart: number | null;
+  pageEnd: number | null;
   /** The passage, quoted exactly as it appears in the document. */
   excerpt: string;
   table?: ExtractedTable;
 };
+
+/** Where an answer being written is: searching, then reading passages, then writing. */
+export type AnswerStage = "searching" | "reading" | "writing";
 
 /** Answer text: plain strings, bold spans, and citation markers (1-based). */
 export type AnswerPart = string | { bold: string } | { cite: number };
@@ -59,12 +71,12 @@ export type AssistantMessage =
     }
   /** Replaces an answer whose source document was deleted. */
   | { id: string; role: "assistant"; kind: "removed" }
-  | {
-      id: string;
-      role: "assistant";
-      kind: "demo_notice";
-      reason: "unknown_question" | "document_changed";
-    };
+  /** A friendly reply to conversation ("Hi!"); nothing from the documents, so no sources. */
+  | { id: string; role: "assistant"; kind: "reply"; text: string }
+  /** Being answered: the current stage, and the text written so far (unchecked). */
+  | { id: string; role: "assistant"; kind: "pending"; stage: AnswerStage | null; text: string }
+  /** The question couldn't be answered (network, server or model error). */
+  | { id: string; role: "assistant"; kind: "error"; error: string };
 
 export type ChatMessage = UserMessage | AssistantMessage;
 
@@ -75,8 +87,11 @@ export type ChatMessage = UserMessage | AssistantMessage;
  */
 export type ChatScope =
   | { kind: "all" }
-  /** `documentName` is kept so the chat can still say which document was deleted. */
-  | { kind: "document"; documentId: string; documentName: string };
+  /**
+   * `documentName` is kept so the chat can still say which document was deleted.
+   * `documentId` is null once the server has deleted the document.
+   */
+  | { kind: "document"; documentId: string | null; documentName: string };
 
 export type Conversation = {
   id: string;

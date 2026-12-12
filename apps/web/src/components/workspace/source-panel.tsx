@@ -3,6 +3,7 @@
 import { BookOpen, Check, Copy, FileText, Lock, Table2, X } from "lucide-react";
 import { useState } from "react";
 
+import { pagesLabel } from "@/lib/workspace/from-api";
 import type { Citation, WorkspaceDocument } from "@/lib/workspace/types";
 
 import { DataTable } from "./data-table";
@@ -45,7 +46,13 @@ export function SourcePanel({ citation, documents, onClose }: SourcePanelProps) 
             <FileText className="size-4 shrink-0 text-slate-400" aria-hidden="true" />
             {citation.documentName}
           </p>
-          <p className="mt-1 text-xs text-slate-500">Page {citation.page}</p>
+          {(pagesLabel(citation) || citation.heading) && (
+            <p className="mt-1 text-xs text-slate-500">
+              {[pagesLabel(citation)?.replace(/^p\. /, "Page ").replace(/^pp\. /, "Pages "), citation.heading]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          )}
           <div className="mt-3 flex flex-wrap gap-1.5 text-xs">
             <span className={`rounded border px-1.5 py-0.5 font-medium ${versionLabel.tone}`}>{versionLabel.text}</span>
             {citation.table && (
@@ -65,8 +72,8 @@ export function SourcePanel({ citation, documents, onClose }: SourcePanelProps) 
             <CopyButton text={citation.excerpt} />
           </div>
           <div className="space-y-4 p-4">
-            <blockquote className="border-l-2 border-indigo-400 bg-amber-50/60 py-2 pr-2 pl-3 text-sm leading-6 text-slate-700">
-              &ldquo;{citation.excerpt}&rdquo;
+            <blockquote className="border-l-2 border-indigo-400 bg-amber-50/60 py-2 pr-2 pl-3 text-sm leading-6 whitespace-pre-line text-slate-700">
+              {citation.excerpt}
             </blockquote>
             {citation.table && <DataTable table={citation.table} size="sm" />}
           </div>

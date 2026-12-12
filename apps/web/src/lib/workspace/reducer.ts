@@ -1,5 +1,4 @@
-import { demoPrompts } from "./demo-data";
-import type { AssistantMessage, ChatScope, Citation, Conversation, WorkspaceDocument } from "./types";
+import type { AnswerStage, AssistantMessage, ChatScope, Citation, Conversation, WorkspaceDocument } from "./types";
 
 export type WorkspaceState = {
   documents: WorkspaceDocument[];
@@ -13,10 +12,13 @@ export type WorkspaceState = {
 };
 
 export type WorkspaceAction =
+  /** The full list from the server (first load, or after the event stream reconnects). */
+  | { type: "documents_loaded"; documents: WorkspaceDocument[] }
+  /** A new document or a change to one, from an upload response or the event stream. */
+  | { type: "document_upserted"; document: WorkspaceDocument }
   | { type: "delete_document"; id: string }
-  | { type: "upload_new_version"; id: string }
-  | { type: "add_document"; id: string; name: string }
-  | { type: "processing_finished"; id: string; pageCount: number; summary: string }
+  /** Saved chats from the server (first load). Chats with an answer in progress are kept. */
+  | { type: "conversations_loaded"; conversations: Conversation[] }
   /** Starts an empty chat, over one document when `documentId` is given. */
   | { type: "new_chat"; documentId?: string }
   /** Changes the scope of the empty new chat. `null` means all documents. */
@@ -27,6 +29,12 @@ export type WorkspaceAction =
       question: string;
       ids: { conversation: string; user: string; assistant: string };
     }
+  /** Progress of the answer being written into the pending message `messageId`. */
+  | { type: "answer_stage"; conversationId: string; messageId: string; stage: AnswerStage }
+  | { type: "answer_delta"; conversationId: string; messageId: string; text: string }
+  /** The checked answer (or not found) replaces the pending message. */
+  | { type: "answer_finished"; conversationId: string; messageId: string; message: AssistantMessage }
+  | { type: "answer_failed"; conversationId: string; messageId: string; error: string }
   | { type: "inspect_citation"; citation: Citation }
   | { type: "close_inspector" };
 
@@ -68,6 +76,31 @@ export function askBlocker(state: WorkspaceState, scope: ChatScope = chatScope(s
   return null;
 }
 
+/** Whether the chat is waiting for an answer; one question at a time per chat. */
+export function isAnswering(conversation: Conversation | null): boolean {
+  return conversation?.messages.some((m) => m.role === "assistant" && m.kind === "pending") ?? false;
+}
+
+/** Applies `update` to one message of one conversation. */
+function updateMessage(
+  state: WorkspaceState,
+  conversationId: string,
+  messageId: string,
+  update: (message: AssistantMessage) => AssistantMessage,
+): WorkspaceState {
+  return {
+    ...state,
+    conversations: state.conversations.map((c) =>
+      c.id !== conversationId
+        ? c
+        : {
+            ...c,
+            messages: c.messages.map((m) => (m.id === messageId && m.role === "assistant" ? update(m) : m)),
+          },
+    ),
+  };
+}
+
 function scopeFor(state: WorkspaceState, documentId: string | null | undefined): ChatScope {
   const doc = documentId ? state.documents.find((d) => d.id === documentId) : undefined;
   return doc ? { kind: "document", documentId: doc.id, documentName: doc.name } : ALL_DOCUMENTS;
@@ -75,6 +108,23 @@ function scopeFor(state: WorkspaceState, documentId: string | null | undefined):
 
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   switch (action.type) {
+    case "documents_loaded": {
+      const loaded = { ...state, documents: action.documents };
+      // Documents deleted elsewhere (another tab, a missed event) go with everything built on them.
+      const gone = state.documents.filter((d) => !action.documents.some((n) => n.id === d.id));
+      return gone.reduce((next, doc) => workspaceReducer(next, { type: "delete_document", id: doc.id }), loaded);
+    }
+
+    case "document_upserted": {
+      const exists = state.documents.some((d) => d.id === action.document.id);
+      return {
+        ...state,
+        documents: exists
+          ? state.documents.map((d) => (d.id === action.document.id ? action.document : d))
+          : [action.document, ...state.documents],
+      };
+    }
+
     case "delete_document":
       return {
         ...state,
@@ -99,42 +149,31 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
           state.inspectedCitation?.documentId === action.id ? null : state.inspectedCitation,
       };
 
-    case "upload_new_version":
-      // The old version stops being searchable immediately, not when the new one is ready.
-      return {
-        ...state,
-        documents: state.documents.map((d) =>
-          d.id === action.id
-            ? { ...d, version: d.version + 1, status: "processing", pageCount: null, summary: null }
-            : d,
-        ),
-      };
+    case "conversations_loaded": {
+      const loadedIds = new Set(action.conversations.map((c) => c.id));
+      const inProgress = state.conversations.filter((c) => isAnswering(c) && !loadedIds.has(c.id));
+      return { ...state, conversations: [...inProgress, ...action.conversations] };
+    }
 
-    case "add_document":
-      return {
-        ...state,
-        documents: [
-          {
-            id: action.id,
-            name: action.name,
-            version: 1,
-            status: "processing",
-            pageCount: null,
-            summary: null,
-          },
-          ...state.documents,
-        ],
-      };
+    case "answer_stage":
+      return updateMessage(state, action.conversationId, action.messageId, (m) =>
+        m.kind === "pending" ? { ...m, stage: action.stage } : m,
+      );
 
-    case "processing_finished":
-      return {
-        ...state,
-        documents: state.documents.map((d) =>
-          d.id === action.id && d.status === "processing"
-            ? { ...d, status: "ready", pageCount: action.pageCount, summary: action.summary }
-            : d,
-        ),
-      };
+    case "answer_delta":
+      return updateMessage(state, action.conversationId, action.messageId, (m) =>
+        m.kind === "pending" ? { ...m, stage: "writing", text: m.text + action.text } : m,
+      );
+
+    case "answer_finished":
+      return updateMessage(state, action.conversationId, action.messageId, (m) =>
+        m.kind === "pending" ? action.message : m,
+      );
+
+    case "answer_failed":
+      return updateMessage(state, action.conversationId, action.messageId, (m) =>
+        m.kind === "pending" ? { id: m.id, role: "assistant", kind: "error", error: action.error } : m,
+      );
 
     case "new_chat":
       return {
@@ -158,9 +197,9 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
 
       const current = activeConversation(state);
       const scope = current?.scope ?? state.newChatScope;
-      if (askBlocker(state, scope)) return state;
+      if (askBlocker(state, scope) || isAnswering(current)) return state;
 
-      const reply = demoReply(state, scope, question, action.ids.assistant);
+      const reply: AssistantMessage = { id: action.ids.assistant, role: "assistant", kind: "pending", stage: null, text: "" };
       const userMessage = { id: action.ids.user, role: "user", text: question } as const;
 
       const conversations = current
@@ -188,41 +227,8 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
   }
 }
 
-function normalise(text: string): string {
-  return text.trim().toLowerCase().replace(/[?.!\s]+$/, "");
-}
-
+/** Same rule as the API, so the title doesn't change when chats reload. */
 function titleFrom(question: string): string {
-  return question.length > 48 ? `${question.slice(0, 47).trimEnd()}…` : question;
-}
-
-/**
- * Demo stand-in for retrieval + generation. It follows the real rules: answer only
- * from the chat's ready documents at their current version; otherwise say it wasn't found.
- */
-function demoReply(state: WorkspaceState, scope: ChatScope, question: string, id: string): AssistantMessage {
-  const searchable = searchableDocuments(state, scope);
-  const prompt = demoPrompts.find((p) => normalise(p.question) === normalise(question));
-  const notFound: AssistantMessage = {
-    id,
-    role: "assistant",
-    kind: "not_found",
-    searchedCount: searchable.length,
-    ...(scope.kind === "document" && { documentName: scope.documentName }),
-  };
-
-  if (!prompt) {
-    return { id, role: "assistant", kind: "demo_notice", reason: "unknown_question" };
-  }
-  if (!prompt.answer) return notFound;
-
-  const sources = prompt.answer.citations.map((c) => ({
-    citation: c,
-    doc: searchable.find((d) => d.id === c.documentId),
-  }));
-  if (sources.some((s) => !s.doc)) return notFound;
-  if (sources.some((s) => s.doc?.version !== s.citation.version)) {
-    return { id, role: "assistant", kind: "demo_notice", reason: "document_changed" };
-  }
-  return { ...prompt.answer, id };
+  const oneLine = question.replace(/\s+/g, " ").trim();
+  return oneLine.length > 60 ? `${oneLine.slice(0, 59).trimEnd()}…` : oneLine;
 }

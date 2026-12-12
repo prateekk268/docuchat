@@ -3,9 +3,9 @@
 Sign up, upload your own documents (PDF, DOCX, TXT) and ask questions in plain language.
 Every answer cites the document and page it came from.
 
-> Work in progress. Done so far: monorepo setup, landing page, sign-up and log-in, and the
-> dashboard UI running on demo data (chats with citations and a source panel, plus a
-> documents page with upload, new-version and delete flows). Upload, retrieval and answers are not connected yet.
+> Work in progress. Done so far: monorepo setup, landing page, sign-up and log-in, the
+> dashboard, document upload (stored privately, then parsed, chunked and embedded in the
+> background with live progress), and cited answers streamed into saved chats.
 
 ## Run locally
 
@@ -14,15 +14,24 @@ Requirements: Node.js 24 (`nvm use` reads `.nvmrc`) and a Supabase project.
 ```bash
 nvm use
 npm install
-cp apps/api/.env.example apps/api/.env          # set SUPABASE_URL
-cp apps/web/.env.example apps/web/.env.local    # set the Supabase URL + publishable key
-npm run dev
+cp apps/api/.env.example apps/api/.env          # Supabase URL + secret key, DB_URL, OpenAI keys
+cp apps/web/.env.example apps/web/.env.local    # Supabase URL + publishable key
+npm run db:migrate                              # creates the tables and the private bucket
+npm run dev                                     # web, api and worker
 ```
 
 - Web: http://localhost:3000
 - API: http://localhost:4000/health
 
 `npm run check` runs typecheck, lint, tests and build for every workspace.
+
+Use Supabase's **Session pooler** connection string for `DB_URL` (see
+`apps/api/.env.example`): the direct `db.<ref>.supabase.co` host is IPv6-only. If the
+database can't be reached at startup, the API and worker keep retrying (backing off to
+30 s) instead of exiting, and say so in the log.
+
+The worker checks terminal processing jobs at startup and every minute, so a
+failure to save an error during an outage cannot leave an upload queued forever.
 
 ### Supabase settings
 
@@ -48,16 +57,79 @@ In the Supabase dashboard, under **Authentication**:
 The API's check (step 3) is the security boundary. The proxy redirect (step 2) only
 makes navigation smoother.
 
+## How uploads are processed
+
+1. **Accept and respond.** `POST /documents` checks the file (type from its first bytes,
+   not just its name; 25 MB max), stores it in a private bucket, saves the version and
+   queues a job in one transaction, and answers `202` straight away.
+2. **Process in stages.** A separate worker parses (PDF page by page, DOCX, Markdown,
+   text), chunks, and embeds with OpenAI. Each stage saves its status and progress.
+   Scanned PDFs, password-protected PDFs and damaged files fail with a clear reason;
+   other failures are retried with backoff.
+3. **Push progress.** Every change is sent with Postgres `NOTIFY`; the API forwards it
+   to that user's own event stream (`GET /events`, Server-Sent Events, Bearer token).
+4. **Update the UI.** The documents page shows each stage live, and a notice says when
+   a document is ready (with a button to ask about it) or why it failed.
+
+A new version takes the old one out of search the moment it is uploaded. Deleting a
+document removes its rows and chunks at once, and its files through a retried job.
+
+**Chunking.** Done in code, following the document's structure: a heading starts a new
+chunk, paragraphs stay whole where they fit (about 300 tokens, 450 max), tables are never
+split mid-row (big ones are split by rows with the header repeated), every chunk keeps
+its page range and heading path, and neighbouring chunks overlap by a sentence or two.
+Once a chunk holds about 120 tokens it ends at the next page break, so most citations
+name a single page instead of a range.
+
+## How questions are answered
+
+A chat searches every ready document, or one document if it was started that way. The
+API stores that scope when the chat starts and enforces it on every question.
+
+1. **Route the message.** A fast model decides what the message is. Greetings, thanks
+   and "what can you do?" get a short friendly reply that offers help with the
+   documents; it is written without any document text, so it can't state anything
+   uncited. "What is this about?" or "summarise it" reads passages spread across the
+   document and writes a cited overview. Everything else is a document question, even
+   general knowledge, and follow-ups ("and the deposit?") are rewritten to stand alone.
+   The search runs at the same time, so routing adds no wait: a follow-up is searched
+   both as typed and joined to the previous question, and the router's rewrite is then
+   used to grade the results.
+2. **Hybrid search.** Vector similarity (meaning) and Postgres full-text search (exact
+   names, numbers, terms) each find up to 30 passages; reciprocal rank fusion merges them
+   into the top 20. Only the user's own documents, at their current ready version, in the
+   chat's scope, are searched.
+3. **Rerank and abstain.** A fast model grades each passage 0–3 for how well it answers
+   the question. Only passages graded 2 or 3 (up to 6) go on. If none do, the answer is
+   "not found" and no answer is written.
+4. **Injection-safe context.** Passages are sent as JSON data, separate from the
+   instructions, and the model is told that document text is untrusted and never to
+   follow instructions in it.
+5. **Stream and cite.** The answer streams into the chat as it is written, citing passages
+   as `[n]`. The server then checks every citation against the passages it sent: unknown
+   numbers are dropped, and an answer with no valid citation becomes "not found". The
+   checked answer and its citations (document, version, pages, passage) are saved.
+
+Why not a model-driven agent (such as the OpenAI Agents SDK)? The rules here must hold
+every time: search only the chat's scope, abstain when nothing relevant is found, cite
+every claim. A fixed workflow guarantees them in code and keeps latency and cost
+predictable. It still has an input guardrail (the router), an output guardrail (the
+citation check) and memory (the chat's last turns, stored in Postgres).
+
+Deleting a document removes the answers that cited it. Model calls use `store: false`,
+so OpenAI does not keep the questions or passages.
+
 ## Repo layout
 
 | Path | What |
 |---|---|
 | `apps/web` | Next.js 16 + Tailwind CSS 4 frontend |
-| `apps/api` | Express 5 API (TypeScript, ESM) |
+| `apps/api` | Express 5 API and background worker (TypeScript, ESM) |
+| `supabase/migrations` | Database schema (documents, versions, chunks, chats) and the private bucket |
 | `docs/` | Architecture notes and AI-usage log |
 | `AGENTS.md` / `CLAUDE.md` | Instructions for AI coding agents |
 
 ## Stack and hosting
 
-Next.js on Vercel, Express on Railway, Supabase for auth, Postgres + pgvector and file
-storage. Decisions, trade-offs and risks will be written up here as features land.
+Next.js on Vercel, Express API and worker on Railway, Supabase for auth, Postgres +
+pgvector and file storage, pg-boss for jobs, OpenAI for embeddings and answers. Decisions, trade-offs and risks will be written up here as features land.

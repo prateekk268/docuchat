@@ -3,14 +3,14 @@
 import { AlertTriangle, FileText, Loader2, MessageSquare, RefreshCw, Trash2, Upload } from "lucide-react";
 import Link from "next/link";
 
-import type { WorkspaceDocument } from "@/lib/workspace/types";
+import type { ProcessingStage, WorkspaceDocument } from "@/lib/workspace/types";
 
 import { CHAT_PATH } from "./sidebar";
 import { useWorkspace } from "./workspace-provider";
 
 /** The documents page: one table with everything you can do to a document. */
 export function DocumentsPanel() {
-  const { state, dispatch, startUpload, confirmDelete } = useWorkspace();
+  const { state, dispatch, loadState, reloadDocuments, startUpload, confirmDelete } = useWorkspace();
   const { documents } = state;
 
   return (
@@ -34,7 +34,24 @@ export function DocumentsPanel() {
           </button>
         </div>
 
-        {documents.length === 0 ? (
+        {loadState === "loading" && documents.length === 0 ? (
+          <p className="mt-8 flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-6 py-16 text-sm text-slate-500">
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            Loading your documents…
+          </p>
+        ) : loadState === "error" && documents.length === 0 ? (
+          <div role="alert" className="mt-8 rounded-xl border border-red-200 bg-red-50 px-6 py-10 text-center">
+            <p className="font-medium text-red-800">Couldn&apos;t load your documents</p>
+            <p className="mt-1 text-sm text-red-700">DocuChat&apos;s server didn&apos;t respond. Check your connection.</p>
+            <button
+              type="button"
+              onClick={reloadDocuments}
+              className="mt-4 rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-800 hover:bg-red-50"
+            >
+              Try again
+            </button>
+          </div>
+        ) : documents.length === 0 ? (
           <div className="mt-8 rounded-xl border border-dashed border-slate-300 px-6 py-16 text-center">
             <FileText className="mx-auto size-8 text-slate-400" aria-hidden="true" />
             <p className="mt-3 font-medium text-slate-900">No documents yet</p>
@@ -87,7 +104,7 @@ function DocumentRow({ document: doc, onAsk, onNewVersion, onDelete }: DocumentR
     doc.status === "failed"
       ? doc.failureReason
       : doc.status === "processing"
-        ? "Reading this document. It can't be searched until it's ready."
+        ? `${STAGE_TEXT[doc.stage ?? "queued"]} It can't be searched until it's ready.`
         : doc.summary;
 
   return (
@@ -98,7 +115,7 @@ function DocumentRow({ document: doc, onAsk, onNewVersion, onDelete }: DocumentR
           <span className="[overflow-wrap:anywhere]">{doc.name}</span>
         </p>
         <p className="mt-1.5 flex items-center gap-2 text-xs text-slate-500 sm:hidden">
-          <StatusBadge status={doc.status} />
+          <StatusBadge document={doc} />
           v{doc.version}
           {pages !== "—" && ` · ${pages} pages`}
         </p>
@@ -118,7 +135,7 @@ function DocumentRow({ document: doc, onAsk, onNewVersion, onDelete }: DocumentR
         </span>
       </td>
       <td className="hidden px-4 py-3.5 sm:table-cell">
-        <StatusBadge status={doc.status} />
+        <StatusBadge document={doc} />
       </td>
       <td className="hidden px-4 py-3.5 text-slate-600 sm:table-cell">{pages}</td>
       <td className="px-4 py-3">
@@ -169,7 +186,16 @@ function DocumentRow({ document: doc, onAsk, onNewVersion, onDelete }: DocumentR
   );
 }
 
-function StatusBadge({ status }: { status: WorkspaceDocument["status"] }) {
+/** What the worker is doing, in plain words. */
+const STAGE_TEXT: Record<ProcessingStage, string> = {
+  queued: "Waiting to start.",
+  parsing: "Reading the file.",
+  chunking: "Splitting it into passages.",
+  embedding: "Building the search index.",
+};
+
+function StatusBadge({ document: doc }: { document: WorkspaceDocument }) {
+  const status = doc.status;
   if (status === "ready") {
     return (
       <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-px text-xs font-medium text-emerald-700">
@@ -182,7 +208,7 @@ function StatusBadge({ status }: { status: WorkspaceDocument["status"] }) {
     return (
       <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-px text-xs font-medium text-amber-700">
         <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-        Processing
+        Processing{doc.progress > 0 ? ` ${doc.progress}%` : ""}
       </span>
     );
   }
