@@ -2,6 +2,14 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type CryptoKey 
 
 import { createApp } from "../../src/app.js";
 import { createSupabaseTokenVerifier } from "../../src/modules/auth/token-verifier.js";
+import { EventHub } from "../../src/modules/events/event-hub.js";
+
+import type { UsageLimits } from "../../src/modules/usage/usage.repository.js";
+
+import { FakeAsker, MemoryChats, MemoryDocuments, MemoryStorage, MemoryUsage } from "./fakes.js";
+
+/** Generous enough that only the usage tests hit them. */
+export const TEST_LIMITS: UsageLimits = { documents: 25, uploadsPerDay: 20, questionsPerDay: 100 };
 
 export const TEST_SUPABASE_URL = "https://test-project.supabase.co";
 const ISSUER = `${TEST_SUPABASE_URL}/auth/v1`;
@@ -19,7 +27,7 @@ type TokenOptions = {
  * Builds an app whose token verifier trusts a key pair generated for the test,
  * plus a helper that signs tokens shaped like Supabase access tokens.
  */
-export async function createTestAuth() {
+export async function createTestAuth(options: { limits?: Partial<UsageLimits> } = {}) {
   const { publicKey, privateKey } = await generateKeyPair("ES256");
   const jwk = { ...(await exportJWK(publicKey)), kid: "test-key", alg: "ES256" };
   const verifyToken = createSupabaseTokenVerifier(
@@ -27,7 +35,23 @@ export async function createTestAuth() {
     createLocalJWKSet({ keys: [jwk] }),
   );
 
-  const app = createApp({ env: { WEB_ORIGIN: "http://localhost:3000" }, verifyToken });
+  const documents = new MemoryDocuments();
+  const storage = new MemoryStorage();
+  const events = new EventHub();
+  const chats = new MemoryChats(documents);
+  const asker = new FakeAsker();
+  const usage = new MemoryUsage(documents);
+  const app = createApp({
+    env: { WEB_ORIGIN: "http://localhost:3000" },
+    verifyToken,
+    documents,
+    storage,
+    events,
+    chats,
+    ask: asker.ask,
+    usage,
+    limits: { ...TEST_LIMITS, ...options.limits },
+  });
 
   async function signToken(options: TokenOptions = {}): Promise<string> {
     const jwt = new SignJWT({ email: options.email ?? "user@example.com", role: "authenticated" })
@@ -42,5 +66,5 @@ export async function createTestAuth() {
     return jwt.sign(options.key ?? privateKey);
   }
 
-  return { app, signToken };
+  return { app, signToken, documents, storage, events, chats, asker, usage };
 }
