@@ -1,5 +1,6 @@
 "use client";
 
+import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useLayoutEffect, useState, type FormEvent } from "react";
@@ -83,6 +84,7 @@ export function AuthForm({ mode }: AuthFormProps) {
 
       if (error) {
         setFormError(authErrorMessage(error));
+        setPending(false);
         return;
       }
 
@@ -91,14 +93,16 @@ export function AuthForm({ mode }: AuthFormProps) {
       // Sign-up returns no session when the project requires email confirmation.
       if (!data.session) {
         setConfirmEmailFor(result.data.email);
+        setPending(false);
         return;
       }
 
+      // Stay pending while the dashboard loads: the cleanup above resets it once this
+      // page is hidden, so the button never flips back to "Log in" mid-navigation.
       router.replace("/dashboard");
       router.refresh();
     } catch {
       setFormError(authErrorMessage({ status: 0 }));
-    } finally {
       setPending(false);
     }
   }
@@ -119,7 +123,7 @@ export function AuthForm({ mode }: AuthFormProps) {
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-5">
+    <form onSubmit={handleSubmit} noValidate aria-busy={pending} className="space-y-5">
       {formError && (
         <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {formError}
@@ -137,6 +141,7 @@ export function AuthForm({ mode }: AuthFormProps) {
           autoComplete="email"
           inputMode="email"
           required
+          disabled={pending}
           value={email}
           onChange={(event) => setEmail(event.target.value)}
           aria-invalid={Boolean(fieldErrors.email)}
@@ -161,6 +166,7 @@ export function AuthForm({ mode }: AuthFormProps) {
             type={showPassword ? "text" : "password"}
             autoComplete={text.passwordAutocomplete}
             required
+            disabled={pending}
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             aria-invalid={Boolean(fieldErrors.password)}
@@ -174,6 +180,7 @@ export function AuthForm({ mode }: AuthFormProps) {
           <button
             type="button"
             onClick={() => setShowPassword((value) => !value)}
+            disabled={pending}
             aria-pressed={showPassword}
             className="absolute inset-y-0 right-0 mt-1.5 px-3 text-xs font-medium text-slate-500 hover:text-slate-800"
           >
@@ -196,10 +203,14 @@ export function AuthForm({ mode }: AuthFormProps) {
       <button
         type="submit"
         disabled={pending}
-        className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:cursor-not-allowed disabled:opacity-60"
+        className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:cursor-wait disabled:opacity-70"
       >
+        {pending && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
         {pending ? text.pending : text.submit}
       </button>
+      <p className="sr-only" aria-live="polite">
+        {pending ? text.pending : ""}
+      </p>
 
       <p className="text-center text-sm text-slate-600">
         {text.switchPrompt}{" "}
@@ -213,7 +224,7 @@ export function AuthForm({ mode }: AuthFormProps) {
 
 function inputClass(hasError: boolean): string {
   const base =
-    "mt-1.5 block w-full rounded-lg border bg-white px-3 py-2.5 text-sm text-slate-900 shadow-sm outline-none transition-colors focus:ring-2";
+    "mt-1.5 block w-full rounded-lg border bg-white px-3 py-2.5 text-sm text-slate-900 shadow-sm outline-none transition-colors focus:ring-2 disabled:bg-slate-50 disabled:text-slate-500";
   return hasError
     ? `${base} border-red-300 focus:border-red-400 focus:ring-red-100`
     : `${base} border-slate-300 focus:border-indigo-500 focus:ring-indigo-100`;
